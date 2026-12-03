@@ -1,0 +1,126 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SDL_VERSION: "3.4.22"
+
+jobs:
+  linux:
+    # Oldest supported runner, so the binaries need only glibc 2.34+.
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libudev-dev
+          pip install scons
+
+      - name: Cache SDL3
+        id: sdl-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/sdl3
+          key: sdl3-linux-${{ env.SDL_VERSION }}-${{ hashFiles('scripts/build-sdl3-linux.sh') }}
+
+      - name: Build SDL3
+        if: steps.sdl-cache.outputs.cache-hit != 'true'
+        run: scripts/build-sdl3-linux.sh "$SDL_VERSION" "$RUNNER_TEMP/sdl3"
+
+      - name: Build extension
+        env:
+          PKG_CONFIG_PATH: ${{ runner.temp }}/sdl3/lib/pkgconfig
+        run: |
+          scons platform=linux target=template_debug arch=x86_64 -j"$(nproc)"
+          scons platform=linux target=template_release arch=x86_64 -j"$(nproc)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-linux-x86_64
+          path: |
+            addons/force_feedback/bin/libffb.linux.*.so
+            addons/force_feedback/bin/libSDL3.so.0
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Install SCons
+        run: pip install scons
+
+      - name: Fetch SDL3 (official VC devel package)
+        shell: bash
+        run: |
+          curl -fsSL -o sdl3.zip \
+            "https://github.com/libsdl-org/SDL/releases/download/release-${SDL_VERSION}/SDL3-devel-${SDL_VERSION}-VC.zip"
+          unzip -q sdl3.zip
+          mkdir -p thirdparty/SDL3/lib
+          cp -r "SDL3-${SDL_VERSION}/include" thirdparty/SDL3/
+          cp -r "SDL3-${SDL_VERSION}/lib/x64" thirdparty/SDL3/lib/
+
+      - name: Build extension
+        run: |
+          scons platform=windows target=template_debug arch=x86_64
+          scons platform=windows target=template_release arch=x86_64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin-windows-x86_64
+          path: |
+            addons/force_feedback/bin/ffb.windows.*.dll
+            addons/force_feedback/bin/SDL3.dll
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use freshly built binaries only
+        run: rm -f addons/force_feedback/bin/*
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: bin-*
+          path: addons/force_feedback/bin
+          merge-multiple: true
+
+      - name: Package addon
+        run: |
+          zip_name="godot-force-feedback-${GITHUB_REF_NAME}.zip"
+          cp LICENSE README.md addons/force_feedback/
+          zip -r "$zip_name" addons/force_feedback
+          echo "ZIP_NAME=$zip_name" >> "$GITHUB_ENV"
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "$ZIP_NAME" --generate-notes --verify-tag
