@@ -15,3 +15,7 @@ compile_commands.json
 
 # Godot's hot-reload copies of in-use DLLs.
 ~*.dll
+
+# Linux builds come from CI (see .github/workflows/build.yml).
+addons/force_feedback/bin/*.so
+addons/force_feedback/bin/*.so.*

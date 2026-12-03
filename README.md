@@ -19,12 +19,16 @@ Only SDL's *haptic* subsystem is initialized — never its joystick/input
 subsystems — so the extension coexists with Godot's own reading of the same
 physical device (steering axis, pedals, buttons).
 
-Requires Godot **4.5+**. Windows x86_64 binaries included; Linux should work
-by building against a system SDL3 (untested, PRs welcome).
+Requires Godot **4.5+**. Prebuilt for Windows x86_64 and Linux x86_64
+(glibc 2.34+, e.g. Ubuntu 22.04 or newer). On Linux, FFB needs a kernel driver
+for your wheel; tested with a Thrustmaster TX using
+[hid-tmff2](https://github.com/Kimplul/hid-tmff2) (firmware v58.06+).
 
 ## Install
 
-Copy `addons/force_feedback/` into your project. Done — no editor plugin to
+Download `godot-force-feedback-<version>.zip` from the
+[releases page](https://github.com/drachbar/godot-force-feedback/releases)
+and copy its `addons/force_feedback/` into your project. Done — no editor plugin to
 enable; the `ForceFeedback` class is registered automatically.
 
 ## Usage
@@ -89,7 +93,23 @@ scons platform=windows target=template_debug arch=x86_64
 scons platform=windows target=template_release arch=x86_64
 ```
 
-The DLLs land in `addons/force_feedback/bin/`. The first build compiles
+On Linux, build against a pinned minimal SDL3 (needs cmake, ninja and,
+for hotplug, libudev headers) — the same way CI does:
+
+```sh
+scripts/build-sdl3-linux.sh 3.4.22 "$PWD/thirdparty/sdl3-linux"
+export PKG_CONFIG_PATH="$PWD/thirdparty/sdl3-linux/lib/pkgconfig"
+scons platform=linux target=template_debug arch=x86_64
+scons platform=linux target=template_release arch=x86_64
+```
+
+(Leave `PKG_CONFIG_PATH` unset to use the system SDL3 instead.) `libSDL3.so.0`
+is copied next to the extension, which finds it via an `$ORIGIN` rpath.
+
+Release binaries are built by GitHub Actions (`.github/workflows/build.yml`)
+on every push; pushing a `v*` tag publishes a release zip.
+
+The libraries land in `addons/force_feedback/bin/`. The first build compiles
 godot-cpp and takes a few minutes; incremental builds are fast.
 
 ## Notes & caveats
